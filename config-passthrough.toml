@@ -1,0 +1,17 @@
+# Passthrough mode: herdr keeps only the toggle-back chord (alt+p).
+# Everything else falls back to herdr's stock defaults, all of which are
+# prefix-gated -- and the prefix itself is parked below on an obscure
+# chord, off ctrl+b, so nested tmux gets ctrl+b (and every other key)
+# exactly as if herdr weren't there.
+#
+# Toggle back to config-full.toml with alt+p (see toggle-passthrough.sh).
+
+[[keys.command]]
+key = "alt+p"
+type = "shell"
+command = "$HOME/.config/herdr/toggle-passthrough.sh"
+
+[keys]
+# Reassigned off ctrl+b (herdr's default) purely because the prefix can't
+# be unset entirely -- this chord is never meant to be pressed.
+prefix = "alt+q"
