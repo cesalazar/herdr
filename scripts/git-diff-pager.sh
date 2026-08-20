@@ -6,6 +6,15 @@
 #
 # Usage: git-diff-pager.sh [git-diff-args...]   e.g. --cached
 set -e
+label="git diff"
+
+if [ -n "$HERDR_PANE_ID" ]; then
+  case " $* " in
+  *" --cached "*) label="$label (staged)" ;;
+  *) ;;
+  esac
+  herdr pane rename "$HERDR_PANE_ID" "$label" >/dev/null
+fi
 
 if command -v delta >/dev/null 2>&1; then
   export GIT_PAGER="delta --paging=always"
