@@ -61,17 +61,17 @@ zoom = "alt+enter"
 [[keys.command]]
 key = "alt+p"
 type = "shell"
-command = "$HOME/.config/herdr/toggle-passthrough.sh"
+command = "$HOME/.config/herdr/scripts/toggle-passthrough.sh"
 
 [[keys.command]]
 key = "prefix+{"
 type = "shell"
-command = "$HOME/.config/herdr/swap-pane.sh prev"
+command = "$HOME/.config/herdr/scripts/swap-pane.sh prev"
 
 [[keys.command]]
 key = "prefix+}"
 type = "shell"
-command = "$HOME/.config/herdr/swap-pane.sh next"
+command = "$HOME/.config/herdr/scripts/swap-pane.sh next"
 
 [[keys.command]]
 key = "alt+g"
@@ -81,12 +81,12 @@ width = "80%"
 height = "80%"
 
 [[keys.command]]
-command = "$HOME/.config/herdr/git-diff-pager.sh --cached"
+command = "$HOME/.config/herdr/scripts/git-diff-pager.sh --cached"
 key = "alt+d"
 type = "pane"
 
 [[keys.command]]
-command = "$HOME/.config/herdr/git-diff-pager.sh"
+command = "$HOME/.config/herdr/scripts/git-diff-pager.sh"
 key = "alt+shift+d"
 type = "pane"
 
