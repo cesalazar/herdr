@@ -81,12 +81,12 @@ width = "80%"
 height = "80%"
 
 [[keys.command]]
-command = "LESS=\"$LESS -+F\" GIT_PAGER=\"delta --paging=always\" git diff --cached"
+command = "$HOME/.config/herdr/git-diff-pager.sh --cached"
 key = "alt+d"
 type = "pane"
 
 [[keys.command]]
-command = "LESS=\"$LESS -+F\" GIT_PAGER=\"delta --paging=always\" git diff"
+command = "$HOME/.config/herdr/git-diff-pager.sh"
 key = "alt+shift+d"
 type = "pane"
 

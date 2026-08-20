@@ -9,12 +9,14 @@ either `config-full.toml` or `config-passthrough.toml` — see
 | Key                     | What it does                                                                                 |
 | ----------------------- | -------------------------------------------------------------------------------------------- |
 | `alt+g`                 | `lazygit`, in a popup                                                                        |
-| `alt+d` / `alt+shift+d` | Staged / working `git diff`, through `delta`, in a temporary pane                            |
+| `alt+d` / `alt+shift+d` | Staged / working `git diff`, through `git-diff-pager.sh`, in a temporary pane                |
 | `alt+u`                 | Grabs URLs from the focused pane's scrollback, picks one with `fzf`, opens it in the browser |
 | `alt+p`                 | Toggles [passthrough mode](#passthrough-mode)                                                |
 
-`alt+d`/`alt+shift+d` force `delta --paging=always` and override `$LESS`'s `-F`
-(quit-if-one-screen) for the invocation — otherwise short diffs would
+`alt+d`/`alt+shift+d` run [`git-diff-pager.sh`](git-diff-pager.sh) (`--cached`
+for staged), which picks the first available pager — `delta`, then
+`diff-so-fancy`, then plain `less` — and overrides `$LESS`'s `-F`
+(quit-if-one-screen) for the invocation, otherwise short diffs would
 page-and-instantly-close instead of staying open.
 
 ## Passthrough mode
