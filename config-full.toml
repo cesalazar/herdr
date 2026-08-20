@@ -1,3 +1,5 @@
+onboarding = false
+
 [theme]
 auto_switch = false
 name = "catppuccin"
@@ -60,6 +62,16 @@ zoom = "alt+enter"
 key = "alt+p"
 type = "shell"
 command = "$HOME/.config/herdr/toggle-passthrough.sh"
+
+[[keys.command]]
+key = "prefix+{"
+type = "shell"
+command = "$HOME/.config/herdr/swap-pane.sh prev"
+
+[[keys.command]]
+key = "prefix+}"
+type = "shell"
+command = "$HOME/.config/herdr/swap-pane.sh next"
 
 [[keys.command]]
 key = "alt+g"
