@@ -9,7 +9,7 @@
 [[keys.command]]
 key = "alt+p"
 type = "shell"
-command = "$HOME/.config/herdr/toggle-passthrough.sh"
+command = "$HOME/.config/herdr/scripts/toggle-passthrough.sh"
 
 [keys]
 # Reassigned off ctrl+b (herdr's default) purely because the prefix can't

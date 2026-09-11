@@ -64,6 +64,11 @@ type = "shell"
 command = "$HOME/.config/herdr/scripts/toggle-passthrough.sh"
 
 [[keys.command]]
+key = "prefix+space"
+type = "shell"
+command = "$HOME/.config/herdr/scripts/toggle-layout.sh"
+
+[[keys.command]]
 key = "prefix+{"
 type = "shell"
 command = "$HOME/.config/herdr/scripts/swap-pane.sh prev"
@@ -99,11 +104,11 @@ herdr pane read \"$HERDR_ACTIVE_PANE_ID\" --source recent-unwrapped \
 height = "40%"
 key = "alt+u"
 type = "popup"
-width = "40%"
+width = "80%"
 
 [ui]
 agent_panel_sort = "spaces"
-copy_on_select = false
+copy_on_select = true
 pane_borders = true
 pane_gaps = false
 pane_outer_borders = true
