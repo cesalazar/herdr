@@ -96,6 +96,11 @@ key = "alt+shift+d"
 type = "pane"
 
 [[keys.command]]
+command = "$HOME/.config/herdr/scripts/open-prezto-config.sh"
+key = "prefix+z"
+type = "shell"
+
+[[keys.command]]
 command = """
 herdr pane read \"$HERDR_ACTIVE_PANE_ID\" --source recent-unwrapped \
   --format text --lines 50000 | grep -Eo \"(https?)://[a-zA-Z0-9#./?=_%&:-]*\" \
