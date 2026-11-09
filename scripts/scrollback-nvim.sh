@@ -29,7 +29,7 @@ for marker in $MARKERS; do
   first=0
 done
 SEARCH_PATTERN="$SEARCH_PATTERN\)"
-export SEARCH_PATTERN
+export SEARCH_PATTERN MARKERS
 
 scripts=$(dirname "$0")
 config=$(readlink -f "$HOME/.config/herdr/config.toml")
@@ -62,11 +62,14 @@ trap 'exit 1' HUP INT TERM
 
 restore_sidebar
 
-# The session tab reads a Claude pane's JSONL transcript; an empty file
-# leaves it out for other panes
+# The session tab reads a Claude pane's JSONL transcript, or an omp pane's
+# session file; an empty file leaves it out for other panes
 if ! python3 -I "$scripts/scrollback-session.py" "$HERDR_ACTIVE_PANE_ID" \
   >"$SCROLLBACK_SESSION_FILE"; then
-  : >"$SCROLLBACK_SESSION_FILE"
+  if ! python3 -I "$scripts/scrollback-session-omp.py" "$HERDR_ACTIVE_PANE_ID" \
+    >"$SCROLLBACK_SESSION_FILE"; then
+    : >"$SCROLLBACK_SESSION_FILE"
+  fi
 fi
 python3 -I "$scripts/scrollback-dump.py" "$HERDR_ACTIVE_PANE_ID" \
   | tr -d '\r' >"$SCROLLBACK_FILE"
@@ -77,12 +80,12 @@ if grep -qxF "$compact" "$config"; then
   sleep 0.2
 fi
 
-# Set @/ (the N/n needle) explicitly and land on the nearest anchor. The
-# second deferred pin runs after startup has fully settled so a late shada
-# read (shared ~/.local/state/nvim/shada/main.shada restores the last @/ of
-# any nvim instance) can't resurrect a stale needle.
+# Set @/ (the N/n needle) explicitly; the viewer lands on a turn anchor
+# itself. The second deferred pin runs after startup has fully settled so a
+# late shada read (shared ~/.local/state/nvim/shada/main.shada restores the
+# last @/ of any nvim instance) can't resurrect a stale needle.
 nvim -c "luafile $scripts/scrollback-view.lua" \
-  -c "lua local p = vim.env.SEARCH_PATTERN or '' if p ~= '' then vim.fn.setreg('/', p); pcall(vim.fn.search, p, 'b'); vim.v.searchforward = 0; vim.defer_fn(function() vim.fn.setreg('/', p); vim.v.searchforward = 0 end, 600) end"
+  -c "lua local p = vim.env.SEARCH_PATTERN or '' if p ~= '' then vim.fn.setreg('/', p); vim.v.searchforward = 0; vim.defer_fn(function() vim.fn.setreg('/', p); vim.v.searchforward = 0 end, 600) end"
 
 # Only the scrollback tab's :w writes a line to scroll the pane to
 if [ -s "$SCROLLBACK_RESULT" ]; then

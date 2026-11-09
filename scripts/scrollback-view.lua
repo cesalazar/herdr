@@ -291,6 +291,23 @@ vim.api.nvim_create_autocmd('BufWriteCmd', {
   end,
 })
 
+-- Puts the cursor on a turn marker (SEARCH_PATTERN, the n/N needle set by
+-- scrollback-nvim.sh): the first one on screen when the view must keep the
+-- pane's scroll position, else the last one above the cursor
+local land_on_marker = function(keeps_screen)
+  local pattern = vim.env.SEARCH_PATTERN or ''
+  if pattern == '' then
+    return
+  end
+
+  if keeps_screen then
+    local last_row = vim.fn.line('w0') + vim.api.nvim_win_get_height(0) - 1
+    pcall(vim.fn.search, pattern, 'cW', last_row)
+  else
+    pcall(vim.fn.search, pattern, 'bc')
+  end
+end
+
 -- Session lines aren't pane rows, so this tab has no :w and opens at the end
 local session_file = vim.env.SCROLLBACK_SESSION_FILE
 local has_session = session_file and vim.fn.getfsize(session_file) > 0
@@ -303,19 +320,23 @@ if has_session then
   vim.cmd('tabfirst')
 end
 
--- Rows map 1:1 to lines here, so the screen the pane was scrolled to
--- (written by scrollback-dump.py) is a line number; else the last line
-local anchor_ok, anchor = pcall(function()
-  local text = table.concat(vim.fn.readfile(vim.env.SCROLLBACK_ANCHOR), '')
-  return vim.json.decode(text)
-end)
+-- Both tabs start at the bottom; N/n walk the turn anchors from there
+vim.cmd('normal! G')
 
-if anchor_ok and type(anchor) == 'table' and anchor.viewport_line then
-  vim.api.nvim_win_set_cursor(0, { anchor.viewport_line, 0 })
-  vim.cmd('normal! zt')
-else
-  vim.cmd('normal! G')
+-- A tab or buffer switched to lands at the bottom too, like its first open;
+-- deferred because nvim (and some plugins) restore the saved view after the
+-- enter event, which would undo an immediate jump — so snap early and again
+-- late, whichever wins. BufWinEnter covers :bn/:bp in a single window.
+local snap_bottom = function()
+  for _, delay in ipairs({ 20, 200 }) do
+    vim.defer_fn(function()
+      pcall(vim.api.nvim_win_set_cursor, 0, { vim.fn.line('$'), 0 })
+    end, delay)
+  end
 end
+vim.api.nvim_create_autocmd({ 'TabEnter', 'WinEnter', 'BufWinEnter' }, {
+  callback = snap_bottom,
+})
 
 if has_session and vim.env.SCROLLBACK_FOCUS == 'session' then
   vim.cmd('tablast')
