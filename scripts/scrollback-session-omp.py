@@ -5,15 +5,17 @@
 # tool calls and their results are left out.
 import json
 import os
+import re
 import subprocess
 import sys
 
 reset = '\x1b[0m'
-# Same rows as the Claude session view (clamproved tones)
-prompt_marker = '\x1b[1;38;2;250;179;135;48;2;44;65;99m'
-prompt_text = '\x1b[22;38;2;230;233;245;48;2;44;65;99m'
-reply_marker = '\x1b[1;38;2;250;179;135;48;2;42;36;56m'
-reply_text = '\x1b[22;39;48;2;42;36;56m'
+# The omp theme (clamproved): prompts in #e6e7f0 on the #3d4c6e user band,
+# replies in #e6e7f0 with no background, both behind a bold #fab387 marker
+prompt_marker = '\x1b[1;38;2;250;179;135;48;2;61;76;110m'
+prompt_text = '\x1b[22;38;2;230;231;240;48;2;61;76;110m'
+reply_marker = '\x1b[1;38;2;250;179;135m'
+reply_text = '\x1b[22;38;2;230;231;240m'
 # Tool output can hold NULs and escapes that break the viewer; keep tab/LF
 control_characters = {
     code: None for code in [*range(32), 127] if code not in (9, 10)
@@ -93,12 +95,16 @@ def text_blocks(content):
 
 
 def strip_stored_prefix(text):
-    # The extension writes the prompt marker into the message for real, with
-    # leading ">"s backslash-escaped against markdown; undo that here so the
-    # session view matches the on-screen rows
+    # The extension writes the prompt marker into the message for real, each
+    # leading ">" backslash-escaped against markdown (\>\>\>); undo that, then
+    # drop any stored marker — escaped, bare, or absent — since the renderer
+    # adds its own
     stripped = text.lstrip()
-    while stripped.startswith('\\>'):
-        stripped = stripped[1:]
+    stripped = re.sub(
+        r'^(?:\\>)+', lambda match: match.group(0).replace('\\', ''), stripped
+    )
+    if stripped.startswith(USER_MARKER):
+        stripped = stripped[len(USER_MARKER):].lstrip()
     return stripped
 
 

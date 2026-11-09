@@ -253,13 +253,8 @@ local show = function(file, name, fills_rows)
   vim.bo[buffer].modifiable = false
   vim.b[buffer].snacks_indent = false
   vim.b[buffer].miniindentscope_disable = true
-  -- No smooth scroll for the opening jump; back on once it has landed
+  -- No smooth scroll animation in the viewer, ever
   vim.b[buffer].snacks_scroll = false
-  vim.defer_fn(function()
-    if vim.api.nvim_buf_is_valid(buffer) then
-      vim.b[buffer].snacks_scroll = nil
-    end
-  end, 100)
 
   vim.wo.wrap = false
   vim.wo.list = false
