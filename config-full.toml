@@ -111,6 +111,27 @@ key = "alt+u"
 type = "popup"
 width = "80%"
 
+[[keys.command]]
+command = "$HOME/.config/herdr/scripts/scrollback-nvim.sh"
+height = "100%"
+key = "prefix+e"
+type = "popup"
+width = "100%"
+
+[[keys.command]]
+command = "$HOME/.config/herdr/scripts/scrollback-nvim.sh"
+height = "100%"
+key = "alt+e"
+type = "popup"
+width = "100%"
+
+[[keys.command]]
+command = "$HOME/.config/herdr/scripts/scrollback-nvim.sh session"
+height = "100%"
+key = "alt+shift+e"
+type = "popup"
+width = "100%"
+
 [ui]
 agent_panel_sort = "spaces"
 copy_on_select = true
@@ -122,7 +143,7 @@ prompt_new_tab_name = false
 prompt_new_workspace_name = false
 redraw_on_focus_gained = false
 show_agent_labels_on_pane_borders = true
-sidebar_collapsed_mode = "compact"
+sidebar_collapsed_mode = "hidden"
 status_indicators = "symbols"
 tab_bar_position = "bottom"
 

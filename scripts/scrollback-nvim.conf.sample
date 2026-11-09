@@ -1,0 +1,8 @@
+# JTTS (reads "jey tee tee es") — Jump To Targets: user config for
+# scrollback-nvim.sh. Copy to ~/.config/herdr/scrollback-nvim.conf and edit.
+# (The path itself can be overridden with the SCROLLBACK_NVIM_CONF env var.)
+
+# Space-separated line-start markers the viewer lands on when it opens.
+# Each marker must not contain whitespace; vim-regex metacharacters are
+# used verbatim (escape them yourself if your marker has any).
+MARKERS='>>> <<<'

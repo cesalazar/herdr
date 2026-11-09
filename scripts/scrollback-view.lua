@@ -1,0 +1,270 @@
+-- Show $SCROLLBACK_FILE (ANSI) as a read-only buffer: SGR colours become
+-- highlights, rows never wrap, q quits
+local path = vim.env.SCROLLBACK_FILE
+local namespace = vim.api.nvim_create_namespace('scrollback')
+
+local xterm_colors = {
+  '#000000', '#cd0000', '#00cd00', '#cdcd00',
+  '#0000ee', '#cd00cd', '#00cdcd', '#e5e5e5',
+  '#7f7f7f', '#ff0000', '#00ff00', '#ffff00',
+  '#5c5cff', '#ff00ff', '#00ffff', '#ffffff',
+}
+
+local hex = function(red, green, blue)
+  return string.format('#%02x%02x%02x', red, green, blue)
+end
+
+local color_256 = function(index)
+  if index < 16 then
+    return vim.g['terminal_color_' .. index] or xterm_colors[index + 1]
+  end
+
+  if index < 232 then
+    local cube = index - 16
+    local level = function(step)
+      return step == 0 and 0 or 55 + step * 40
+    end
+
+    return hex(
+      level(math.floor(cube / 36)),
+      level(math.floor(cube / 6) % 6),
+      level(cube % 6)
+    )
+  end
+
+  local gray = 8 + (index - 232) * 10
+  return hex(gray, gray, gray)
+end
+
+-- Reads a 38/48 colour spec starting at codes[index]; returns colour, next
+local extended_color = function(codes, index)
+  if codes[index] == 5 then
+    return color_256(codes[index + 1] or 0), index + 2
+  end
+
+  if codes[index] == 2 then
+    local red = codes[index + 1] or 0
+    local green = codes[index + 2] or 0
+    local blue = codes[index + 3] or 0
+    return hex(red, green, blue), index + 4
+  end
+
+  return nil, index + 1
+end
+
+-- The same few colour sequences repeat thousands of times: parse each once
+local parsed_params = {}
+
+local parse_params = function(params)
+  local codes = parsed_params[params]
+  if codes then
+    return codes
+  end
+
+  codes = {}
+  for part in (params .. ';'):gmatch('([^;]*);') do
+    codes[#codes + 1] = tonumber(part) or 0
+  end
+
+  parsed_params[params] = codes
+  return codes
+end
+
+local apply_sgr = function(state, params)
+  local codes = parse_params(params)
+
+  local index = 1
+  while index <= #codes do
+    local code = codes[index]
+    index = index + 1
+
+    if code == 0 then
+      for key in pairs(state) do
+        state[key] = nil
+      end
+    elseif code == 1 then
+      state.bold = true
+    elseif code == 2 then
+      state.dim = true
+    elseif code == 3 then
+      state.italic = true
+    elseif code == 4 then
+      state.underline = true
+    elseif code == 7 then
+      state.reverse = true
+    elseif code == 9 then
+      state.strikethrough = true
+    elseif code == 22 then
+      state.bold, state.dim = nil, nil
+    elseif code == 23 then
+      state.italic = nil
+    elseif code == 24 then
+      state.underline = nil
+    elseif code == 27 then
+      state.reverse = nil
+    elseif code == 29 then
+      state.strikethrough = nil
+    elseif code >= 30 and code <= 37 then
+      state.fg = color_256(code - 30)
+    elseif code >= 90 and code <= 97 then
+      state.fg = color_256(code - 90 + 8)
+    elseif code >= 40 and code <= 47 then
+      state.bg = color_256(code - 40)
+    elseif code >= 100 and code <= 107 then
+      state.bg = color_256(code - 100 + 8)
+    elseif code == 38 then
+      state.fg, index = extended_color(codes, index)
+    elseif code == 48 then
+      state.bg, index = extended_color(codes, index)
+    elseif code == 39 then
+      state.fg = nil
+    elseif code == 49 then
+      state.bg = nil
+    end
+  end
+end
+
+local dim_color = vim.api.nvim_get_hl(0, { name = 'Comment', link = false }).fg
+local groups = {}
+local group_count = 0
+
+local group_for = function(state)
+  local fg = state.fg or (state.dim and dim_color or nil)
+  local key = table.concat({
+    tostring(fg), tostring(state.bg), tostring(state.bold),
+    tostring(state.italic), tostring(state.underline),
+    tostring(state.reverse), tostring(state.strikethrough),
+  }, '|')
+
+  if key == 'nil|nil|nil|nil|nil|nil|nil' then
+    return nil
+  end
+
+  if not groups[key] then
+    group_count = group_count + 1
+    groups[key] = 'Scrollback' .. group_count
+    vim.api.nvim_set_hl(0, groups[key], {
+      fg = fg,
+      bg = state.bg,
+      bold = state.bold,
+      italic = state.italic,
+      underline = state.underline,
+      reverse = state.reverse,
+      strikethrough = state.strikethrough,
+    })
+  end
+
+  return groups[key]
+end
+
+-- Drops OSC sequences (hyperlinks, titles) and non-colour CSI sequences
+local strip_non_sgr = function(row)
+  return row
+    :gsub('\27%][^\7\27]*\7', '')
+    :gsub('\27%][^\27]*\27\\', '')
+    :gsub('\27%[[%d;?]*[A-Za-ln-z]', '')
+end
+
+local lines = {}
+local marks = {}
+local state = {}
+local group = nil
+local is_group_stale = false
+
+for line_index, raw_row in ipairs(vim.fn.readfile(path)) do
+  local row = strip_non_sgr(raw_row)
+  local parts = {}
+  local column = 0
+  local position = 1
+
+  while true do
+    local start, finish, params = row:find('\27%[([%d;]*)m', position)
+    local chunk = row:sub(position, start and start - 1 or #row)
+
+    if #chunk > 0 then
+      if is_group_stale then
+        group = group_for(state)
+        is_group_stale = false
+      end
+
+      if group then
+        marks[#marks + 1] = { line_index - 1, column, #chunk, group }
+      end
+
+      parts[#parts + 1] = chunk
+      column = column + #chunk
+    end
+
+    if not start then
+      break
+    end
+
+    apply_sgr(state, params)
+    is_group_stale = true
+    position = finish + 1
+  end
+
+  lines[line_index] = table.concat(parts)
+end
+
+local buffer = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+
+for _, mark in ipairs(marks) do
+  local line, column, length, group = unpack(mark)
+  vim.api.nvim_buf_set_extmark(buffer, namespace, line, column, {
+    end_col = column + length,
+    hl_group = group,
+  })
+end
+
+-- :w records the top line on screen; scrollback-nvim.sh scrolls the pane to
+-- it after nvim exits
+vim.api.nvim_buf_set_name(buffer, 'scrollback')
+vim.bo.buftype = 'acwrite'
+vim.api.nvim_create_autocmd('BufWriteCmd', {
+  buffer = buffer,
+  callback = function()
+    local top_line = tostring(vim.fn.line('w0'))
+    vim.fn.writefile({ top_line }, vim.env.SCROLLBACK_RESULT)
+    vim.bo.modified = false
+  end,
+})
+vim.bo.bufhidden = 'wipe'
+vim.bo.swapfile = false
+vim.bo.modifiable = false
+vim.b.snacks_indent = false
+vim.b.miniindentscope_disable = true
+-- No smooth scroll for the opening jump; back on once it has landed
+vim.b.snacks_scroll = false
+
+vim.wo.wrap = false
+vim.wo.list = false
+vim.wo.number = false
+vim.wo.relativenumber = false
+vim.wo.signcolumn = 'no'
+vim.wo.foldcolumn = '0'
+vim.wo.statuscolumn = ''
+vim.wo.scrolloff = 0
+
+vim.keymap.set('n', 'q', '<cmd>qa!<cr>', { buffer = buffer })
+-- Suspending leaves the popup on a stopped nvim with nothing to resume it
+vim.keymap.set({ 'n', 'v', 'i', 't' }, '<C-z>', '<Nop>')
+
+-- Rows map 1:1 to lines here, so the screen the pane was scrolled to
+-- (written by scrollback-dump.py) is a line number; else the last line
+local anchor_ok, anchor = pcall(function()
+  local text = table.concat(vim.fn.readfile(vim.env.SCROLLBACK_ANCHOR), '')
+  return vim.json.decode(text)
+end)
+
+if anchor_ok and type(anchor) == 'table' and anchor.viewport_line then
+  vim.api.nvim_win_set_cursor(0, { anchor.viewport_line, 0 })
+  vim.cmd('normal! zt')
+else
+  vim.cmd('normal! G')
+end
+
+vim.defer_fn(function()
+  vim.b[buffer].snacks_scroll = nil
+end, 100)
