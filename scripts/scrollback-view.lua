@@ -126,7 +126,11 @@ end
 
 local dim_color = vim.api.nvim_get_hl(0, { name = 'Comment', link = false }).fg
 local groups = {}
+local groups_with_bg = {}
 local group_count = 0
+-- Session rows are drawn as blocks, so a background reaching the end of a
+-- line carries on to the window edge, as in the terminal
+local fills_rows = vim.env.SCROLLBACK_SOURCE == 'session'
 
 local group_for = function(state)
   local fg = state.fg or (state.dim and dim_color or nil)
@@ -152,6 +156,7 @@ local group_for = function(state)
       reverse = state.reverse,
       strikethrough = state.strikethrough,
     })
+    groups_with_bg[groups[key]] = state.bg ~= nil
   end
 
   return groups[key]
@@ -205,16 +210,31 @@ for line_index, raw_row in ipairs(vim.fn.readfile(path)) do
   end
 
   lines[line_index] = table.concat(parts)
+
+  local last_mark = marks[#marks]
+  if
+    fills_rows
+    and last_mark
+    and last_mark[1] == line_index - 1
+    and last_mark[2] + last_mark[3] == column
+    and groups_with_bg[last_mark[4]]
+  then
+    last_mark[5] = true
+  end
 end
 
 local buffer = vim.api.nvim_get_current_buf()
 vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
 
 for _, mark in ipairs(marks) do
-  local line, column, length, group = unpack(mark)
+  local line, column, length, group, fills_row = unpack(mark)
+  -- hl_eol only paints past a line end the mark spans, so it ends a line on
   vim.api.nvim_buf_set_extmark(buffer, namespace, line, column, {
-    end_col = column + length,
+    end_row = fills_row and line + 1 or line,
+    end_col = fills_row and 0 or column + length,
     hl_group = group,
+    hl_eol = fills_row,
+    strict = false,
   })
 end
 

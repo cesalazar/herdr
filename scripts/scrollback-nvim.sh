@@ -66,6 +66,8 @@ else
   python3 -I "$scripts/scrollback-dump.py" "$HERDR_ACTIVE_PANE_ID" \
     | tr -d '\r' >"$SCROLLBACK_FILE"
 fi
+# The viewer paints coloured session rows to the window edge
+export SCROLLBACK_SOURCE="$source"
 
 if grep -qxF "$compact" "$config"; then
   sed -i "s/^$compact\$/$hidden/" "$config"
