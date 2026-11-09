@@ -11,10 +11,11 @@ dim = '\x1b[2m'
 reset = '\x1b[0m'
 # Same as the clamproved rows: prompts in #e6e9f5 behind a bold #fab387
 # marker on the theme's #2c4163 userMessageBackground, replies on #2a2438
+# behind a bold #b1b9f9 marker
 prompt_marker = '\x1b[1;38;2;250;179;135;48;2;44;65;99m'
 prompt_text = '\x1b[22;38;2;230;233;245;48;2;44;65;99m'
-reply_marker = '\x1b[1;48;2;42;36;56m'
-reply_text = '\x1b[22;48;2;42;36;56m'
+reply_marker = '\x1b[1;38;2;177;185;249;48;2;42;36;56m'
+reply_text = '\x1b[22;39;48;2;42;36;56m'
 # Tool output can hold NULs and escapes that break the viewer; keep tab/LF
 control_characters = {
     code: None for code in [*range(32), 127] if code not in (9, 10)
