@@ -1,8 +1,9 @@
 #!/bin/sh
 # JTTS (reads "jey tee tee es") — Jump To Targets.
 # Open the active pane's whole scrollback, colours kept, in nvim, with the
-# collapsed sidebar hidden so rows keep their width; lands the cursor on the
-# nearest configured turn anchor (see MARKERS below).
+# collapsed sidebar hidden so rows keep their width; a Claude pane's session
+# opens in a second tab, focused when called with `session`. Lands the
+# cursor on the nearest configured turn anchor (see MARKERS below).
 set -eu
 
 # --- Turn anchors -----------------------------------------------------------
@@ -37,9 +38,12 @@ compact='sidebar_collapsed_mode = "compact"'
 hidden='sidebar_collapsed_mode = "hidden" # scrollback-nvim'
 
 SCROLLBACK_FILE=$(mktemp --suffix=.ansi)
+SCROLLBACK_SESSION_FILE=$(mktemp --suffix=.ansi)
 SCROLLBACK_ANCHOR=$(mktemp --suffix=.json)
 SCROLLBACK_RESULT=$(mktemp)
-export SCROLLBACK_FILE SCROLLBACK_ANCHOR SCROLLBACK_RESULT
+SCROLLBACK_FOCUS=${1:-plain}
+export SCROLLBACK_FILE SCROLLBACK_SESSION_FILE SCROLLBACK_ANCHOR
+export SCROLLBACK_RESULT SCROLLBACK_FOCUS
 
 restore_sidebar() {
   if grep -qxF "$hidden" "$config"; then
@@ -49,7 +53,8 @@ restore_sidebar() {
 }
 
 cleanup() {
-  rm -f "$SCROLLBACK_FILE" "$SCROLLBACK_ANCHOR" "$SCROLLBACK_RESULT"
+  rm -f "$SCROLLBACK_FILE" "$SCROLLBACK_SESSION_FILE" \
+    "$SCROLLBACK_ANCHOR" "$SCROLLBACK_RESULT"
   restore_sidebar
 }
 trap cleanup EXIT
@@ -57,17 +62,14 @@ trap 'exit 1' HUP INT TERM
 
 restore_sidebar
 
-# `session` reads a Claude pane's JSONL transcript; other panes fall back
-if [ "${1:-}" = session ] && python3 -I "$scripts/scrollback-session.py" \
-  "$HERDR_ACTIVE_PANE_ID" >"$SCROLLBACK_FILE"; then
-  source=session
-else
-  source=dump
-  python3 -I "$scripts/scrollback-dump.py" "$HERDR_ACTIVE_PANE_ID" \
-    | tr -d '\r' >"$SCROLLBACK_FILE"
+# The session tab reads a Claude pane's JSONL transcript; an empty file
+# leaves it out for other panes
+if ! python3 -I "$scripts/scrollback-session.py" "$HERDR_ACTIVE_PANE_ID" \
+  >"$SCROLLBACK_SESSION_FILE"; then
+  : >"$SCROLLBACK_SESSION_FILE"
 fi
-# The viewer paints coloured session rows to the window edge
-export SCROLLBACK_SOURCE="$source"
+python3 -I "$scripts/scrollback-dump.py" "$HERDR_ACTIVE_PANE_ID" \
+  | tr -d '\r' >"$SCROLLBACK_FILE"
 
 if grep -qxF "$compact" "$config"; then
   sed -i "s/^$compact\$/$hidden/" "$config"
@@ -82,8 +84,8 @@ fi
 nvim -c "luafile $scripts/scrollback-view.lua" \
   -c "lua local p = vim.env.SEARCH_PATTERN or '' if p ~= '' then vim.fn.setreg('/', p); pcall(vim.fn.search, p, 'b'); vim.v.searchforward = 0; vim.defer_fn(function() vim.fn.setreg('/', p); vim.v.searchforward = 0 end, 600) end"
 
-# Session lines aren't pane rows, so only a dump's :w moves the pane
-if [ "$source" = dump ] && [ -s "$SCROLLBACK_RESULT" ]; then
+# Only the scrollback tab's :w writes a line to scroll the pane to
+if [ -s "$SCROLLBACK_RESULT" ]; then
   python3 -I "$scripts/scrollback-dump.py" "$HERDR_ACTIVE_PANE_ID" \
     --scroll-to-line "$(cat "$SCROLLBACK_RESULT")"
 fi

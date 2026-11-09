@@ -1,6 +1,6 @@
--- Show $SCROLLBACK_FILE (ANSI) as a read-only buffer: SGR colours become
--- highlights, rows never wrap, q quits
-local path = vim.env.SCROLLBACK_FILE
+-- Show $SCROLLBACK_FILE (the pane's scrollback) and, when it has content,
+-- $SCROLLBACK_SESSION_FILE (the Claude session) as read-only tabs of ANSI
+-- text: SGR colours become highlights, rows never wrap, q quits
 local namespace = vim.api.nvim_create_namespace('scrollback')
 
 local xterm_colors = {
@@ -128,9 +128,6 @@ local dim_color = vim.api.nvim_get_hl(0, { name = 'Comment', link = false }).fg
 local groups = {}
 local groups_with_bg = {}
 local group_count = 0
--- Session rows are drawn as blocks, so a background reaching the end of a
--- line carries on to the window edge, as in the terminal
-local fills_rows = vim.env.SCROLLBACK_SOURCE == 'session'
 
 local group_for = function(state)
   local fg = state.fg or (state.dim and dim_color or nil)
@@ -170,106 +167,141 @@ local strip_non_sgr = function(row)
     :gsub('\27%[[%d;?]*[A-Za-ln-z]', '')
 end
 
-local lines = {}
-local marks = {}
-local state = {}
-local group = nil
-local is_group_stale = false
+-- Returns the file's plain lines and the highlight marks for their colours.
+-- With fills_rows, a background reaching a line's end carries on to the
+-- window edge, as session rows do in the terminal
+local parse = function(file, fills_rows)
+  local lines = {}
+  local marks = {}
+  local state = {}
+  local group = nil
+  local is_group_stale = false
 
-for line_index, raw_row in ipairs(vim.fn.readfile(path)) do
-  local row = strip_non_sgr(raw_row)
-  local parts = {}
-  local column = 0
-  local position = 1
+  for line_index, raw_row in ipairs(vim.fn.readfile(file)) do
+    local row = strip_non_sgr(raw_row)
+    local parts = {}
+    local column = 0
+    local position = 1
 
-  while true do
-    local start, finish, params = row:find('\27%[([%d;]*)m', position)
-    local chunk = row:sub(position, start and start - 1 or #row)
+    while true do
+      local start, finish, params = row:find('\27%[([%d;]*)m', position)
+      local chunk = row:sub(position, start and start - 1 or #row)
 
-    if #chunk > 0 then
-      if is_group_stale then
-        group = group_for(state)
-        is_group_stale = false
+      if #chunk > 0 then
+        if is_group_stale then
+          group = group_for(state)
+          is_group_stale = false
+        end
+
+        if group then
+          marks[#marks + 1] = { line_index - 1, column, #chunk, group }
+        end
+
+        parts[#parts + 1] = chunk
+        column = column + #chunk
       end
 
-      if group then
-        marks[#marks + 1] = { line_index - 1, column, #chunk, group }
+      if not start then
+        break
       end
 
-      parts[#parts + 1] = chunk
-      column = column + #chunk
+      apply_sgr(state, params)
+      is_group_stale = true
+      position = finish + 1
     end
 
-    if not start then
-      break
+    lines[line_index] = table.concat(parts)
+
+    local last_mark = marks[#marks]
+    if
+      fills_rows
+      and last_mark
+      and last_mark[1] == line_index - 1
+      and last_mark[2] + last_mark[3] == column
+      and groups_with_bg[last_mark[4]]
+    then
+      last_mark[5] = true
     end
-
-    apply_sgr(state, params)
-    is_group_stale = true
-    position = finish + 1
   end
 
-  lines[line_index] = table.concat(parts)
+  return lines, marks
+end
 
-  local last_mark = marks[#marks]
-  if
-    fills_rows
-    and last_mark
-    and last_mark[1] == line_index - 1
-    and last_mark[2] + last_mark[3] == column
-    and groups_with_bg[last_mark[4]]
-  then
-    last_mark[5] = true
+-- Fills the current window's buffer with the file, read-only and unwrapped
+local show = function(file, name, fills_rows)
+  local buffer = vim.api.nvim_get_current_buf()
+  local lines, marks = parse(file, fills_rows)
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+
+  for _, mark in ipairs(marks) do
+    local line, column, length, group, fills_row = unpack(mark)
+    -- hl_eol only paints past a line end the mark spans, so it ends a line on
+    vim.api.nvim_buf_set_extmark(buffer, namespace, line, column, {
+      end_row = fills_row and line + 1 or line,
+      end_col = fills_row and 0 or column + length,
+      hl_group = group,
+      hl_eol = fills_row,
+      strict = false,
+    })
   end
+
+  vim.api.nvim_buf_set_name(buffer, name)
+  -- Kept when hidden, so switching buffers in one window doesn't drop one
+  vim.bo[buffer].bufhidden = 'hide'
+  vim.bo[buffer].swapfile = false
+  vim.bo[buffer].modified = false
+  vim.bo[buffer].modifiable = false
+  vim.b[buffer].snacks_indent = false
+  vim.b[buffer].miniindentscope_disable = true
+  -- No smooth scroll for the opening jump; back on once it has landed
+  vim.b[buffer].snacks_scroll = false
+  vim.defer_fn(function()
+    if vim.api.nvim_buf_is_valid(buffer) then
+      vim.b[buffer].snacks_scroll = nil
+    end
+  end, 100)
+
+  vim.wo.wrap = false
+  vim.wo.list = false
+  vim.wo.number = false
+  vim.wo.relativenumber = false
+  vim.wo.signcolumn = 'no'
+  vim.wo.foldcolumn = '0'
+  vim.wo.statuscolumn = ''
+  vim.wo.scrolloff = 0
+
+  vim.keymap.set('n', 'q', '<cmd>qa!<cr>', { buffer = buffer })
+  return buffer
 end
 
-local buffer = vim.api.nvim_get_current_buf()
-vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+-- Suspending leaves the popup on a stopped nvim with nothing to resume it
+vim.keymap.set({ 'n', 'v', 'i', 't' }, '<C-z>', '<Nop>')
 
-for _, mark in ipairs(marks) do
-  local line, column, length, group, fills_row = unpack(mark)
-  -- hl_eol only paints past a line end the mark spans, so it ends a line on
-  vim.api.nvim_buf_set_extmark(buffer, namespace, line, column, {
-    end_row = fills_row and line + 1 or line,
-    end_col = fills_row and 0 or column + length,
-    hl_group = group,
-    hl_eol = fills_row,
-    strict = false,
-  })
-end
+local plain_buffer = show(vim.env.SCROLLBACK_FILE, 'scrollback', false)
 
 -- :w records the top line on screen; scrollback-nvim.sh scrolls the pane to
 -- it after nvim exits
-vim.api.nvim_buf_set_name(buffer, 'scrollback')
-vim.bo.buftype = 'acwrite'
+vim.bo[plain_buffer].buftype = 'acwrite'
 vim.api.nvim_create_autocmd('BufWriteCmd', {
-  buffer = buffer,
+  buffer = plain_buffer,
   callback = function()
     local top_line = tostring(vim.fn.line('w0'))
     vim.fn.writefile({ top_line }, vim.env.SCROLLBACK_RESULT)
-    vim.bo.modified = false
+    vim.bo[plain_buffer].modified = false
   end,
 })
-vim.bo.bufhidden = 'wipe'
-vim.bo.swapfile = false
-vim.bo.modifiable = false
-vim.b.snacks_indent = false
-vim.b.miniindentscope_disable = true
--- No smooth scroll for the opening jump; back on once it has landed
-vim.b.snacks_scroll = false
 
-vim.wo.wrap = false
-vim.wo.list = false
-vim.wo.number = false
-vim.wo.relativenumber = false
-vim.wo.signcolumn = 'no'
-vim.wo.foldcolumn = '0'
-vim.wo.statuscolumn = ''
-vim.wo.scrolloff = 0
-
-vim.keymap.set('n', 'q', '<cmd>qa!<cr>', { buffer = buffer })
--- Suspending leaves the popup on a stopped nvim with nothing to resume it
-vim.keymap.set({ 'n', 'v', 'i', 't' }, '<C-z>', '<Nop>')
+-- Session lines aren't pane rows, so this tab has no :w and opens at the end
+local session_file = vim.env.SCROLLBACK_SESSION_FILE
+local has_session = session_file and vim.fn.getfsize(session_file) > 0
+if has_session then
+  vim.cmd('tabnew')
+  local session_buffer = show(session_file, 'session', true)
+  vim.bo[session_buffer].buftype = 'nofile'
+  vim.cmd('normal! G')
+  -- Placed once the tab line shows, so its row doesn't shift the jump below
+  vim.cmd('tabfirst')
+end
 
 -- Rows map 1:1 to lines here, so the screen the pane was scrolled to
 -- (written by scrollback-dump.py) is a line number; else the last line
@@ -285,6 +317,6 @@ else
   vim.cmd('normal! G')
 end
 
-vim.defer_fn(function()
-  vim.b[buffer].snacks_scroll = nil
-end, 100)
+if has_session and vim.env.SCROLLBACK_FOCUS == 'session' then
+  vim.cmd('tablast')
+end
