@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# fzf over the files a Claude Code session read/wrote/edited.
+#   claude-files-picker <session-id>  open the pick in $EDITOR in this pane (used by /files)
+#   claude-files-picker               session of the active herdr pane; pick opens in a new tab (herdr popup)
+# Tabs inside fzf (ctrl-l/ctrl-h, alt-o/alt-i; same look as ~/bin/mono-picker): [claude] files Claude used in tool calls,
+# [project] files under the cwd, [all] everything mentioned plus the project, [urls] opened with open/xdg-open.
+# DRY=1 prints the list instead.
+set -u
+# one profile only, never mixed: the popup doesn't inherit CLAUDE_CONFIG_DIR, so
+# the herdr path reads it from the claude process running in the pane
+cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+pane=${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}
+
+if [ $# -ge 1 ]; then
+  t=$(find "$cfg/projects" -name "$1.jsonl" 2>/dev/null | head -1)
+else
+  info=$(herdr pane get "$pane")
+  # popup only does anything over a pane running Claude
+  [ "$(jq -r .result.pane.agent <<<"$info")" = claude ] || exit 0
+  cwd=$(jq -r .result.pane.cwd <<<"$info")
+  origin=$(jq -r .result.pane.tab_id <<<"$info") # tab to return to when the editor exits
+  for pid in $(herdr pane process-info --pane "$pane" | jq -r '.result.process_info.foreground_processes[].pid'); do
+    c=$(tr '\0' '\n' </proc/"$pid"/environ 2>/dev/null | sed -n 's/^CLAUDE_CONFIG_DIR=//p')
+    [ -n "$c" ] && { cfg=$c; break; }
+  done
+  # exact session: claude records it in <profile>/sessions/<pid>.json
+  sid=
+  for pid in $(herdr pane process-info --pane "$pane" | jq -r '.result.process_info.foreground_processes[].pid'); do
+    sid=$(jq -r .sessionId "$cfg/sessions/$pid.json" 2>/dev/null) && [ -n "$sid" ] && break
+  done
+  if [ -n "$sid" ]; then
+    t=$(find "$cfg/projects" -name "$sid.jsonl" 2>/dev/null | head -1)
+  else # fallback: newest transcript of the cwd
+    slug=$(echo "$cwd" | sed 's/[^a-zA-Z0-9]/-/g')
+    t=$(ls -t "$cfg/projects/$slug"/*.jsonl 2>/dev/null | head -1)
+  fi
+fi
+[ -n "$t" ] || {
+  echo "no transcript found"
+  [ -n "${DRY:-}" ] || read -r
+  exit 1
+}
+
+# Session scan, cached per transcript. Transcripts only grow, so each run feeds jq just the bytes
+# added since the last one. Cache lines are "<tag>\t<value>", oldest first: op = absolute path from a
+# tool input (file_path/path/command), txt = absolute path from user/assistant text, url = a URL.
+# Relative paths resolve against the cwd recorded on each transcript line. Tool results and file
+# contents are skipped on purpose.
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/claude-files/$(printf %s "$t" | md5sum | cut -c1-16)
+mkdir -p "${cache%/*}"
+size=$(stat -c %s "$t")
+off=$(cat "$cache.off" 2>/dev/null || echo 0)
+[ "$off" -le "$size" ] || { off=0; rm -f "$cache.tsv"; } # transcript was rewritten: start over
+: >>"$cache.tsv"
+if [ "$off" -lt "$size" ]; then
+  chunk=$(mktemp)
+  tail -c +$((off + 1)) "$t" >"$chunk"
+  # a half-written last line waits for the next run
+  [ -n "$(tail -c1 "$chunk")" ] && head -c -"$(tail -n1 "$chunk" | wc -c)" "$chunk" >"$chunk.t" && mv "$chunk.t" "$chunk"
+  jq -r '
+    def strs: if type == "string" then . else empty end;
+    def abs($cwd): if startswith("~") then env.HOME + .[1:] elif startswith("/") then . else $cwd + "/" + . end;
+    . as $l
+    | (.message.content | if type == "string" then {t: "txt", s: .}
+        else (.[]? | if .type == "text" then {t: "txt", s: .text}
+          elif .type == "tool_use" then
+            ((.input | (.file_path, .notebook_path, .path, .command) | strs | {t: "op", s: .}),
+             (.input | (.url, .prompt) | strs | {t: "urlonly", s: .}))
+          else empty end) end)
+    | select(.s | type == "string")
+    | . as $i
+    | (if $i.t != "urlonly" then
+         ($i.s | scan("[^\\s\"\\x27`()<>;|&=,:\\[\\]{}*]+") | sub("[.]+$"; "")
+          | select(test("/") or test("[.][A-Za-z0-9]+$")) | abs($l.cwd // "") | [$i.t, .])
+       else empty end),
+      ($i.s | scan("https?://[^\\s\"\\x27`<>)\\]}\\\\]+") | sub("[.,;:!?]+$"; "") | ["url", .])
+    | @tsv' "$chunk" >>"$cache.tsv" 2>/dev/null
+  echo $((off + $(wc -c <"$chunk"))) >"$cache.off"
+  rm -f "$chunk"
+fi
+# newest first, unique; only paths that exist as files survive
+uniq_lines=$(tac "$cache.tsv" | awk '!s[$0]++')
+raw=$(awk -F'\t' '$1 != "url"' <<<"$uniq_lines" | while IFS=$'\t' read -r tag p; do
+  [ -f "$p" ] && printf '%s\t%s\n' "$tag" "$p"
+done)
+urls=$(awk -F'\t' '$1 == "url" && !s[$2]++ {print $2}' <<<"$uniq_lines")
+claude=$(awk -F'\t' '$1 == "op" && !s[$2]++ {print $2}' <<<"$raw")
+mentioned=$(awk -F'\t' '!s[$2]++ {print $2}' <<<"$raw")
+# project: every tracked/untracked-unignored file under the cwd, absolute
+proj=$(cd "${cwd:-$PWD}" 2>/dev/null && { git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path '*/.git/*'; } | sed "s|^\./||; s|^|$PWD/|")
+all=$(printf '%s\n%s\n' "$mentioned" "$proj" | awk 'NF && !s[$0]++')
+[ -n "$all" ] || {
+  echo "no files yet"
+  [ -n "${DRY:-}" ] || read -r
+  exit 0
+}
+[ -n "${DRY:-}" ] && {
+  echo "$claude"
+  exit 0
+}
+
+# tabs [project] [claude] [all]: ctrl-l/ctrl-h switch (fzf reloads from one list file per tab)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf '%s\n' "$proj" | awk NF >"$tmp/project"
+printf '%s\n' "$claude" | awk NF >"$tmp/claude"
+printf '%s\n' "$all" | awk NF >"$tmp/all"
+printf '%s\n' "$urls" | awk NF >"$tmp/urls"
+cat >"$tmp/tabs" <<'EOS'
+#!/bin/bash
+# tabs <active>: header line (active tab as a chip). tabs next|prev: fzf action moving to that tab
+# (the active tab is in $FZF_PROMPT)
+tabs=(claude project all urls)
+hdr() {
+  for n in "${tabs[@]}"; do
+    if [ "$n" = "$1" ]; then printf '\033[1;30;46m %s \033[0m ' "$n"
+    else printf '\033[90m %s \033[0m ' "$n"; fi
+  done
+  printf '   \033[2mC-h/C-l: switch tabs · tab: mark · C-s: rank/recent · C-e: preview · enter: open · esc: cancel\033[0m'
+}
+case $1 in
+  next | prev)
+    cur=${FZF_PROMPT%%>*}
+    for i in "${!tabs[@]}"; do [ "${tabs[i]}" = "$cur" ] && break; done
+    [ "$1" = next ] && i=$(((i + 1) % ${#tabs[@]})) || i=$(((i + ${#tabs[@]} - 1) % ${#tabs[@]}))
+    n=${tabs[i]}
+    echo "$n" >"$(dirname "$0")/cur"
+    echo "change-prompt($n> )+change-header($(hdr "$n"))+clear-query+reload(cat $(dirname "$0")/$n)+first" ;;
+  *) hdr "$1" ;;
+esac
+EOS
+chmod +x "$tmp/tabs"
+first=all
+[ -n "$proj" ] && first=project
+[ -n "$claude" ] && first=claude
+echo "$first" >"$tmp/cur"
+sel=$(fzf -m --ansi --tiebreak=index --layout=reverse --header-first --border \
+  --border-label=" Claude files · $(basename "${cwd:-$PWD}") " \
+  --prompt="$first> " --header="$("$tmp/tabs" $first)" <"$tmp/$first" \
+  --bind "alt-o:transform:$tmp/tabs next" --bind "ctrl-l:transform:$tmp/tabs next" \
+  --bind "alt-i:transform:$tmp/tabs prev" --bind "ctrl-h:transform:$tmp/tabs prev" \
+  --preview 'case {} in http*) echo {} ;; *) bat --color=always --style=numbers {} 2>/dev/null || head -200 {} ;; esac') || exit 0
+[ -n "$sel" ] || exit 0
+# urls tab: open each pick with `open` (if available) or xdg-open
+if [ "$(cat "$tmp/cur")" = urls ]; then
+  opener=xdg-open
+  command -v open >/dev/null 2>&1 && opener=open
+  printf '%s\n' "$sel" | xargs -r -n1 "$opener"
+  exit 0
+fi
+mapfile -t files <<<"$sel"
+label=$(basename "${files[0]}")
+[ "${#files[@]}" -gt 1 ] && label="$label +$((${#files[@]} - 1))"
+
+if [ $# -ge 1 ]; then
+  [ -n "${HERDR_TAB_ID:-}" ] && herdr tab rename "$HERDR_TAB_ID" "$label" >/dev/null 2>&1
+  "${EDITOR:-nvim}" "${files[@]}"
+  [ -n "${HERDR_TAB_ID:-}" ] && herdr tab close "$HERDR_TAB_ID" >/dev/null 2>&1
+  exit 0
+fi
+out=$(herdr tab create --label "$label" --cwd "$(dirname "${files[0]}")" --focus)
+new=$(jq -r .result.root_pane.pane_id <<<"$out")
+tab=$(jq -r .result.tab.tab_id <<<"$out")
+# once the editor exits, go back to the opener tab and close this one
+herdr pane run "$new" "${EDITOR:-nvim} $(printf '%q ' "${files[@]}"); herdr tab focus $origin; herdr tab close $tab"

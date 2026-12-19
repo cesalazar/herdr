@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# herdr alt+l (type = "shell", runs from the plugin root): open the picker popup only over a pane running Claude
+pane=${HERDR_ACTIVE_PANE_ID:-}
+[ "$(herdr pane get "$pane" | jq -r .result.pane.agent)" = claude ] || exit 0
+exec herdr plugin pane open --plugin local.claude-files --entrypoint picker --placement popup \
+  --env "HERDR_ACTIVE_PANE_ID=$pane" --focus

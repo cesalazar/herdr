@@ -169,3 +169,9 @@ version_check = true
 # # Maximum scrollback buffer size in bytes retained per pane terminal.
 # # Matches Ghostty's default scrollback-limit behavior.
 # # scrollback_limit_bytes = 10000000
+
+[[keys.command]]
+command = "$HOME/.config/herdr/plugins-local/claude-files/bin/claude-files-popup"
+key = "alt+l"
+type = "shell"
+description = "files the Claude session touched"

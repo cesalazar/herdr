@@ -1,0 +1,14 @@
+id = "local.claude-files"
+name = "Claude files"
+version = "0.1.0"
+min_herdr_version = "0.7.0"
+description = "fzf popup over the files a Claude Code session touched"
+platforms = ["linux"]
+
+[[panes]]
+id = "picker"
+title = "Claude files"
+placement = "popup"
+width = "80%"
+height = "60%"
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/claude-files-picker\""]
